@@ -135,7 +135,7 @@ fn run_fmt(file: Option<&str>, in_place: bool, color: Option<bool>) -> Result<Ex
         return Err(fail(2)(anyhow!("--in-place requires a file argument")));
     }
     let text = read_input(file).map_err(fail(2))?;
-    jsonc_parser::parse_to_serde_value::<serde_json::Value>(&text, &Default::default())
+    jsonc_parser::parse_to_value(&text, &Default::default())
         .map_err(|e| fail(5)(anyhow!("Failed to parse JSONC: {e}")))?;
     if in_place {
         write_output(&text, file).map_err(fail(2))?;
