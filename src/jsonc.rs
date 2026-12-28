@@ -87,6 +87,11 @@ fn split_values(text: &str) -> (Vec<Range<usize>>, Option<ParseError>) {
                 {
                     ranges.pop();
                 }
+                if depth > 0 {
+                    // The open container may hold an earlier syntax error:
+                    // let the parser report whichever comes first.
+                    ranges.push(start..text.len());
+                }
                 return (ranges, Some(e));
             }
         };
@@ -362,6 +367,20 @@ mod tests {
         assert!(convert("truefalse", "test").is_err());
         assert_eq!(convert("1\"a\"", "test").unwrap(), vec!["1", "\"a\""]);
         assert_eq!(convert("[1]2", "test").unwrap(), vec!["[1]", "2"]);
+    }
+
+    #[test]
+    fn test_convert_reports_the_first_error_before_a_scanner_error() {
+        for (text, position) in [
+            ("{\n  \"port\" 3000,\n  \"x\": @\n}", "line 2 column 10"),
+            ("{\"a\": ,\n \"b\": \"open\n}", "line 1 column 7"),
+            ("1\n[2,, @]", "line 2 column 4"),
+            // Only the scanner error.
+            ("{\"a\": 1,\n \"b\": @}", "line 2 column 7"),
+        ] {
+            let err = error(text);
+            assert!(err.ends_with(position), "{text}: {err}");
+        }
     }
 
     #[test]
