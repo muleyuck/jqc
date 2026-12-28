@@ -733,6 +733,17 @@ fn fmt_stdin() {
 }
 
 #[test]
+fn fmt_preserves_large_number() {
+    let input = "{\"amount\": 1e400, /* keep */ \"n\": 1}\n";
+    jqc()
+        .arg("fmt")
+        .write_stdin(input)
+        .assert()
+        .success()
+        .stdout(input);
+}
+
+#[test]
 fn fmt_invalid_jsonc_errors() {
     jqc()
         .arg("fmt")
