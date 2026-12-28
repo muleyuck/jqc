@@ -48,7 +48,7 @@ auth
 
 ## fmt
 
-`jqc fmt [--in-place] [file]` validates JSONC and prints it with its comments kept. It does not need jq. It exits with status 5 when the input cannot be parsed (2 when the file cannot be read), so it works as a pre-commit check.
+`jqc fmt [--in-place] [file]` validates JSONC and prints it with its comments kept. It does not need jq. It exits with status 5 when the input cannot be parsed (2 when the file cannot be read), so it works as a pre-commit check. Like jq, it accepts several values in one input (`{"a": 1} {"b": 2}`), so it does not catch a config file that holds more than one.
 
 ```console
 $ jqc fmt tsconfig.json
@@ -60,7 +60,7 @@ $ jqc fmt tsconfig.json
   },
 }
 $ echo '{"a": }' | jqc fmt
-Error: Failed to parse JSONC: Unexpected close brace on line 1 column 7
+Error: Failed to parse JSONC in <stdin>: Unexpected close brace on line 1 column 7
 ```
 
 `-` reads standard input. `--in-place` needs a file; it validates the file and writes the same content back. `-C` and `-M` may come before `fmt` (`jqc -C fmt`); if both are given, the last one wins (see Differences from jq).

@@ -744,6 +744,28 @@ fn fmt_preserves_large_number() {
 }
 
 #[test]
+fn fmt_accepts_several_values() {
+    let input = "{\"a\": 1} // first\n[2] 3\n";
+    jqc()
+        .arg("fmt")
+        .write_stdin(input)
+        .assert()
+        .success()
+        .stdout(input);
+}
+
+#[test]
+fn fmt_rejects_hex_beyond_u64() {
+    jqc()
+        .arg("fmt")
+        .write_stdin("0x10000000000000000")
+        .assert()
+        .code(5)
+        .stdout("")
+        .stderr(contains("out of range"));
+}
+
+#[test]
 fn fmt_invalid_jsonc_errors() {
     jqc()
         .arg("fmt")
