@@ -135,8 +135,7 @@ fn run_fmt(file: Option<&str>, in_place: bool, color: Option<bool>) -> Result<Ex
         return Err(fail(2)(anyhow!("--in-place requires a file argument")));
     }
     let text = read_input(file).map_err(fail(2))?;
-    jsonc_parser::parse_to_value(&text, &Default::default())
-        .map_err(|e| fail(5)(anyhow!("Failed to parse JSONC: {e}")))?;
+    jsonc::convert(&text, file.unwrap_or("<stdin>")).map_err(fail(5))?;
     if in_place {
         write_output(&text, file).map_err(fail(2))?;
     } else if resolve_color(color) {

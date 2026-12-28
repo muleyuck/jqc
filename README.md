@@ -70,7 +70,7 @@ Filters and options are jq's: see the [jq manual](https://jqlang.org/manual/). [
 $ jqc fmt config.jsonc > /dev/null && echo valid
 valid
 $ echo '{"a": }' | jqc fmt
-Error: Failed to parse JSONC: Unexpected close brace on line 1 column 7
+Error: Failed to parse JSONC in <stdin>: Unexpected close brace on line 1 column 7
 ```
 
 `fmt` prints the file with its comments (colored on a terminal) and exits with 5 on invalid JSONC (2 if the file can't be read), so it works as a pre-commit check. It doesn't need jq. [More](docs/reference.md#fmt)
