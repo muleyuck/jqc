@@ -27,13 +27,19 @@
   "packageRules": [
     { "matchManagers": ["github-actions"], "groupName": "github-actions dependencies" },
     { "matchManagers": ["github-actions"], "matchUpdateTypes": ["patch", "minor", "digest"], "automerge": true },
+    {
+      "description": "Newer macOS images run short of hosted runners; change the version by hand.",
+      "matchDatasources": ["github-runners"],
+      "matchDepNames": ["macos"],
+      "enabled": false
+    },
 
     { "matchManagers": ["cargo"], "matchUpdateTypes": ["major"], "enabled": false },
 
     { "matchManagers": ["cargo"], "matchDepTypes": ["dev-dependencies"], "semanticCommitScope": "deps-dev" },
     { "matchManagers": ["cargo"], "matchDepTypes": ["dev-dependencies"], "matchUpdateTypes": ["patch", "minor"], "automerge": true },
 
-    { "matchManagers": ["mise"], "matchDepNames": ["rust"], "groupName": "rust toolchain", "automerge": false },
+    { "matchManagers": ["mise"], "matchDepNames": ["rust"], "groupName": "rust toolchain", "automerge": true },
     { "matchManagers": ["mise"], "matchDepNames": ["rust"], "matchUpdateTypes": ["major"], "enabled": false },
 
     { "matchManagers": ["mise"], "matchDepNames": ["prek"], "matchUpdateTypes": ["patch", "minor"], "automerge": true },
