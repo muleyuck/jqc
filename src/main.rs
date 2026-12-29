@@ -135,13 +135,14 @@ fn run_fmt(file: Option<&str>, in_place: bool, color: Option<bool>) -> Result<Ex
         return Err(fail(2)(anyhow!("--in-place requires a file argument")));
     }
     let text = read_input(file).map_err(fail(2))?;
-    jsonc::convert(&text, file.unwrap_or("<stdin>")).map_err(fail(5))?;
+    let text = strip_bom(&text);
+    jsonc::convert(text, file.unwrap_or("<stdin>")).map_err(fail(5))?;
     if in_place {
-        write_output(&text, file).map_err(fail(2))?;
+        write_output(text, file).map_err(fail(2))?;
     } else if resolve_color(color) {
-        print_colored(&text, &palette)?;
+        print_colored(text, &palette)?;
     } else {
-        print_out(&text)?;
+        print_out(text)?;
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -153,7 +154,9 @@ fn convert_slurpfiles(run: &mut Run) -> Result<Vec<tempfile::NamedTempFile>, Fai
     for &i in &run.slurpfiles {
         let path = run.jq_args[i].clone();
         let text = read_input(Some(&path)).map_err(fail(2))?;
-        let json = jsonc::convert(&text, &path).map_err(fail(2))?.join("\n");
+        let json = jsonc::convert(strip_bom(&text), &path)
+            .map_err(fail(2))?
+            .join("\n");
         let mut copy = tempfile::NamedTempFile::new().map_err(|e| fail(2)(e.into()))?;
         copy.write_all(json.as_bytes())
             .map_err(|e| fail(2)(e.into()))?;
@@ -232,7 +235,7 @@ fn run_edit(mut run: Run) -> Result<ExitCode, Failure> {
     };
     for file in inputs {
         let text = read_input(file).map_err(fail(2))?;
-        let edited = edit_document(&jq_args, &text, file.unwrap_or("<stdin>"))?;
+        let edited = edit_document(&jq_args, strip_bom(&text), file.unwrap_or("<stdin>"))?;
         if run.in_place {
             write_output(&edited, file).map_err(fail(2))?;
         } else if resolve_color(run.color) {
@@ -366,6 +369,7 @@ fn feed(jq: &mut impl Write, files: &[String], seq: bool, failures: &Mutex<Failu
     } else {
         files.iter().map(|f| Some(f.as_str())).collect()
     };
+    let mut at_start = true;
     for file in inputs {
         // Like jq, `-` names stdin.
         let file = file.filter(|f| *f != "-");
@@ -384,7 +388,11 @@ fn feed(jq: &mut impl Write, files: &[String], seq: bool, failures: &Mutex<Failu
             }
             continue;
         }
-        let prefix = jsonc::convert_prefix(&text, file.unwrap_or("<stdin>"));
+        // Like jq, skip a BOM only at the start of the whole stream. (With
+        // --seq, jq gets the BOM and skips it itself.)
+        let json_text = if at_start { strip_bom(&text) } else { &text };
+        at_start &= text.is_empty();
+        let prefix = jsonc::convert_prefix(json_text, file.unwrap_or("<stdin>"));
         let mut json: String = prefix.values.iter().map(|v| format!("{v}\n")).collect();
         if let Some(e) = prefix.error {
             // After the values before the broken one, a token jq always
@@ -508,6 +516,11 @@ fn write_output(content: &str, file: Option<&str>) -> anyhow::Result<()> {
     tmp.persist(path)
         .map_err(|e| anyhow!("Failed to replace '{}': {e}", path.display()))?;
     Ok(())
+}
+
+/// `text` without the byte order mark (BOM) it starts with, if any.
+fn strip_bom(text: &str) -> &str {
+    text.strip_prefix('\u{feff}').unwrap_or(text)
 }
 
 fn read_input(file: Option<&str>) -> anyhow::Result<String> {

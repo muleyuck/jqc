@@ -217,6 +217,31 @@
       "expect": ["1","2"]
     },
     {
+      "name": "leading-bom",
+      "args": ["-c","."],
+      "stdin": "\ufeff{\"a\":1}",
+      "expect": ["{\"a\":1}"]
+    },
+    {
+      "name": "bom-in-second-file",
+      "args": ["-c",".","f1.json","f2.json"],
+      "files": {"f1.json":"\ufeff1\n","f2.json":"\ufeff2\n"},
+      "expect": ["1"],
+      "status": 5
+    },
+    {
+      "name": "bom-after-empty-file",
+      "args": ["-c",".","f1.json","f2.json"],
+      "files": {"f1.json":"","f2.json":"\ufeff2\n"},
+      "expect": ["2"]
+    },
+    {
+      "name": "slurpfile-bom",
+      "args": ["-n","-c","--slurpfile","x","f.json","$x"],
+      "files": {"f.json":"\ufeff1"},
+      "expect": ["[1]"]
+    },
+    {
       "name": "input-filename",
       "args": ["-c","input_filename","f.json"],
       "files": {"f.json": "1"},
