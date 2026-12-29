@@ -44,6 +44,7 @@ auth
 ```
 
 - Input files, `-` (standard input) and `--slurpfile` files are converted from JSONC. Input of `--rawfile` and `-R` is passed to jq as it is.
+- Like jq, jqc skips a UTF-8 byte order mark (BOM) at the start of the whole input and at the start of a `--slurpfile` file. A BOM after any other input, such as at the start of a second file, is an error (status 5). `fmt`, `--edit` and `--in-place` skip a BOM at the start of each file and never write one, so an in-place edit removes it from the file.
 - `--help` shows jqc's help; `-h` shows jq's help. `--version` shows the versions of both jqc and jq.
 
 ## fmt
@@ -63,7 +64,7 @@ $ echo '{"a": }' | jqc fmt
 Error: Failed to parse JSONC in <stdin>: Unexpected close brace on line 1 column 7
 ```
 
-`-` reads standard input. `--in-place` needs a file; it validates the file and writes the same content back. `-C` and `-M` may come before `fmt` (`jqc -C fmt`); if both are given, the last one wins (see Differences from jq).
+`-` reads standard input. `--in-place` needs a file; it validates the file and writes the same content back (without a BOM). `-C` and `-M` may come before `fmt` (`jqc -C fmt`); if both are given, the last one wins (see Differences from jq).
 
 ## Edit
 

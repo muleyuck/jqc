@@ -1967,3 +1967,154 @@ fn fmt_and_edit_keep_a_final_newline_single() {
         .success()
         .stdout("\x1b[1;39m[]\x1b[0m\n");
 }
+
+// ---------------------------------------------------------------------------
+// Byte order mark (BOM)
+// ---------------------------------------------------------------------------
+
+/// Creates `files` in a temporary directory and runs jqc there.
+fn jqc_with_files(files: &[(&str, &[u8])], args: &[&str]) -> assert_cmd::assert::Assert {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, content) in files {
+        fs::write(dir.path().join(name), content).unwrap();
+    }
+    jqc().current_dir(dir.path()).args(args).assert()
+}
+
+#[test]
+fn filter_skips_a_bom_at_the_start_of_the_input() {
+    jqc()
+        .args(["-c", "."])
+        .write_stdin("\u{feff}{\"a\": 1} // c")
+        .assert()
+        .success()
+        .stdout("{\"a\":1}\n");
+    jqc()
+        .args(["-c", "."])
+        .write_stdin("\u{feff}")
+        .assert()
+        .success()
+        .stdout("");
+}
+
+#[test]
+fn filter_skips_only_a_bom_that_starts_the_stream() {
+    let files: &[(&str, &[u8])] = &[
+        ("bom", b"\xef\xbb\xbf1"),
+        ("two", b"\xef\xbb\xbf\xef\xbb\xbf1"),
+        ("plain", b"2\n"),
+        ("empty", b""),
+        ("space", b" \n"),
+        ("only", b"\xef\xbb\xbf"),
+    ];
+    for (inputs, stdout, status) in [
+        (&["bom", "plain"][..], "1\n2\n", 0),
+        (&["empty", "bom"], "1\n", 0),
+        (&["missing", "bom"], "1\n", 2),
+        (&["bom", "bom"], "1\n", 5),
+        (&["plain", "bom"], "2\n", 5),
+        (&["space", "bom"], "", 5),
+        (&["only", "bom"], "", 5),
+        (&["two"], "", 5),
+    ] {
+        let args = [&["."], inputs].concat();
+        jqc_with_files(files, &args).code(status).stdout(stdout);
+    }
+}
+
+#[test]
+fn a_cut_off_bom_is_invalid_utf8() {
+    let files: &[(&str, &[u8])] = &[("cut", b"\xef\xbb"), ("bom", b"\xef\xbb\xbf1")];
+    jqc_with_files(files, &[".", "cut"])
+        .code(2)
+        .stderr(contains("valid UTF-8"));
+    // Like any unreadable file, it doesn't stop the next one.
+    jqc_with_files(files, &[".", "cut", "bom"])
+        .code(2)
+        .stdout("1\n");
+}
+
+#[test]
+fn seq_leaves_the_bom_to_jq() {
+    jqc()
+        .args(["--seq", "."])
+        .write_stdin("\u{feff}\u{1e}1 // c\n")
+        .assert()
+        .success()
+        .stdout("\u{1e}1\n");
+}
+
+#[test]
+fn slurpfile_skips_a_leading_bom() {
+    let files: &[(&str, &[u8])] = &[
+        ("bom", b"\xef\xbb\xbf[1] // c"),
+        ("two", b"\xef\xbb\xbf\xef\xbb\xbf1"),
+    ];
+    let run = |file| jqc_with_files(files, &["-nc", "--slurpfile", "x", file, "$x"]);
+    run("bom").success().stdout("[[1]]\n");
+    run("two").code(2).stdout("");
+}
+
+#[test]
+fn raw_input_and_rawfile_keep_the_bom() {
+    let files: &[(&str, &[u8])] = &[("bom", b"\xef\xbb\xbf1")];
+    jqc_with_files(files, &["-R", ".", "bom"])
+        .success()
+        .stdout("\"\u{feff}1\"\n");
+    jqc_with_files(files, &["-n", "--rawfile", "x", "bom", "$x"])
+        .success()
+        .stdout("\"\u{feff}1\"\n");
+}
+
+#[test]
+fn fmt_and_edit_drop_a_leading_bom() {
+    let text = "\u{feff}{\n  // c\n  \"a\": 1\n}\n";
+    jqc()
+        .arg("fmt")
+        .write_stdin(text)
+        .assert()
+        .success()
+        .stdout("{\n  // c\n  \"a\": 1\n}\n");
+    jqc()
+        .args(["--edit", ".a = 2"])
+        .write_stdin(text)
+        .assert()
+        .success()
+        .stdout("{\n  // c\n  \"a\": 2\n}\n");
+}
+
+#[test]
+fn in_place_writes_no_bom() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = [dir.path().join("a.jsonc"), dir.path().join("b.jsonc")];
+    for args in [&["fmt", "--in-place"][..], &["--in-place", "."]] {
+        // `fmt` takes one file; `--in-place` skips the BOM of each file.
+        let paths = if args[0] == "fmt" {
+            &paths[..1]
+        } else {
+            &paths
+        };
+        for path in paths {
+            fs::write(path, "\u{feff}{\"a\": 1} // c\n").unwrap();
+        }
+        jqc().args(args).args(paths).assert().success();
+        for path in paths {
+            assert_eq!(fs::read_to_string(path).unwrap(), "{\"a\": 1} // c\n");
+        }
+    }
+}
+
+#[test]
+fn a_bom_does_not_shift_error_positions() {
+    for args in [&["."][..], &["--edit", "."], &["fmt"]] {
+        for input in ["{\"a\": 1,, }", "\n{\"a\": 1,, }"] {
+            let error = |text: String| {
+                let out = jqc().args(args).write_stdin(text).assert().code(5);
+                String::from_utf8(out.get_output().stderr.clone()).unwrap()
+            };
+            let plain = error(input.to_string());
+            assert!(plain.contains(" on line "), "{plain}");
+            assert_eq!(error(format!("\u{feff}{input}")), plain);
+        }
+    }
+}
