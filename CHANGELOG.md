@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.3](https://github.com/muleyuck/jqc/compare/v0.4.2...v0.4.3) (2026-12-29)
+
+
+### Bug Fixes
+
+* build the macOS release binaries on macos-15 ([#122](https://github.com/muleyuck/jqc/issues/122)) ([dd4c1ae](https://github.com/muleyuck/jqc/commit/dd4c1ae5ab0cb0d7b8a4dd18344db3bb0225cf5b))
+
 ## [0.4.2](https://github.com/muleyuck/jqc/compare/v0.4.1...v0.4.2) (2026-12-29)
 
 
