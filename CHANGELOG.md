@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.4.2](https://github.com/muleyuck/jqc/compare/v0.4.1...v0.4.2) (2026-12-29)
+
+
+### Bug Fixes
+
+* make fmt accept the same input as filter mode ([#119](https://github.com/muleyuck/jqc/issues/119)) ([fd07e5d](https://github.com/muleyuck/jqc/commit/fd07e5db3626fbd36538bd1e2244d1c55d1cf232))
+* preserve large numbers in fmt ([#116](https://github.com/muleyuck/jqc/issues/116)) ([1cf3e21](https://github.com/muleyuck/jqc/commit/1cf3e217df3f4e1f9f60cb7a0ede454fe7d8d2dd))
+* skip a BOM at the start of the input ([#121](https://github.com/muleyuck/jqc/issues/121)) ([abc1936](https://github.com/muleyuck/jqc/commit/abc193683063f2932abae7b0c8d973e55fbc86c2)), closes [#120](https://github.com/muleyuck/jqc/issues/120)
+
 ## [0.4.1](https://github.com/muleyuck/jqc/compare/v0.4.0...v0.4.1) (2026-10-12)
 
 
