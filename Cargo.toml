@@ -12,7 +12,7 @@ name = "jqc"
 path = "src/main.rs"
 
 [dependencies]
-jsonc-parser = { version = "0.34.0", features = ["cst", "serde_json", "serde", "preserve_order"] }
+jsonc-parser = { version = "0.35.0", features = ["cst", "serde_json", "serde", "preserve_order"] }
 serde_json = { version = "1.0.150", features = ["preserve_order"] }
 anyhow = "1.0.102"
 tempfile = "3.27.0"
