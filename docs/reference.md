@@ -100,6 +100,10 @@ How the result is written back:
 
 Both the input and the result must be exactly one value each; otherwise jqc exits with status 5. `--edit` takes one file or standard input. `--in-place` takes one or more files (standard input and `-` are not allowed; status 2).
 
+`--in-place`, with `fmt` too, writes a new file and renames it over the original, so a failure never leaves it half written. If the path is a symbolic link, the link stays and the file it points to is replaced. The new file keeps the permissions (except setuid, setgid and the sticky bit) and the group; if you may not give it that group, the group and everyone else keep only the access that both had.
+
+The owner, ACLs and extended attributes are not kept. Access that only an ACL denied is therefore open after an edit: a file with mode 666 and an ACL that denies writing becomes writable for everyone. On Linux, the group permissions of a file with an ACL show the most that the ACL may grant, and the group gets them after an edit: a 640 file changed with `setfacl -m u:alice:rw` shows 660, and its group can then write. An ACL that the directory passes on to new files applies to the edited file.
+
 These options cannot be used with `--edit` or `--in-place` (status 2), because an edit reads one document and writes it back in its own format:
 
 - `--null-input`, `--raw-input`, `--slurp`, `--stream`, `--stream-errors`, `--seq`

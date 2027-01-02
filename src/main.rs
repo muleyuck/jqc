@@ -4,7 +4,9 @@ mod jq;
 mod jsonc;
 mod patch;
 
+use std::fs::File;
 use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
 use std::process::{ExitCode, ExitStatus, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -134,11 +136,11 @@ fn run_fmt(file: Option<&str>, in_place: bool, color: Option<bool>) -> Result<Ex
     if in_place && file.is_none() {
         return Err(fail(2)(anyhow!("--in-place requires a file argument")));
     }
-    let text = read_input(file).map_err(fail(2))?;
+    let (text, target) = read_document(file, in_place).map_err(fail(2))?;
     let text = strip_bom(&text);
     jsonc::convert(text, file.unwrap_or("<stdin>")).map_err(fail(5))?;
-    if in_place {
-        write_output(text, file).map_err(fail(2))?;
+    if let Some((path, original)) = target {
+        replace_file(&path, &original, text).map_err(fail(2))?;
     } else if resolve_color(color) {
         print_colored(text, &palette)?;
     } else {
@@ -234,10 +236,10 @@ fn run_edit(mut run: Run) -> Result<ExitCode, Failure> {
             .collect()
     };
     for file in inputs {
-        let text = read_input(file).map_err(fail(2))?;
+        let (text, target) = read_document(file, run.in_place).map_err(fail(2))?;
         let edited = edit_document(&jq_args, strip_bom(&text), file.unwrap_or("<stdin>"))?;
-        if run.in_place {
-            write_output(&edited, file).map_err(fail(2))?;
+        if let Some((path, original)) = target {
+            replace_file(&path, &original, &edited).map_err(fail(2))?;
         } else if resolve_color(run.color) {
             print_colored(&edited, &palette)?;
         } else {
@@ -500,22 +502,55 @@ fn resolve_color(color: Option<bool>) -> bool {
     io::stdout().is_terminal()
 }
 
-/// Write `content` to `file` in-place (atomic via temp file), or to stdout if `file` is None.
-fn write_output(content: &str, file: Option<&str>) -> anyhow::Result<()> {
-    let Some(path) = file else {
-        println!("{content}");
-        return Ok(());
+/// Read one document and, for an in-place edit, the file to replace: its path
+/// and the open file. Symlinks are followed once, before reading: a rename
+/// replaces a symlink itself, and a link can change during the edit.
+fn read_document(
+    file: Option<&str>,
+    in_place: bool,
+) -> anyhow::Result<(String, Option<(PathBuf, File)>)> {
+    let Some(name) = file.filter(|_| in_place) else {
+        return Ok((read_input(file)?, None));
     };
-    let path = std::path::Path::new(path);
+    let read_error = |e| anyhow!("Failed to read '{name}': {e}");
+    let path = std::fs::canonicalize(name).map_err(read_error)?;
+    let mut original = File::open(&path).map_err(read_error)?;
+    let mut text = String::new();
+    original.read_to_string(&mut text).map_err(read_error)?;
+    Ok((text, Some((path, original))))
+}
+
+/// Replace the file at `path` with `content`, keeping the permissions of
+/// `original`, the file that was read.
+fn replace_file(path: &Path, original: &File, content: &str) -> anyhow::Result<()> {
     // Write to a temp file in the same directory, then rename for atomicity
-    let dir = path.parent().unwrap_or(std::path::Path::new("."));
+    let dir = path.parent().unwrap_or(Path::new("."));
     let mut tmp = tempfile::NamedTempFile::new_in(dir)
         .map_err(|e| anyhow!("Failed to create temp file: {e}"))?;
     tmp.write_all(content.as_bytes())
         .map_err(|e| anyhow!("Failed to write temp file: {e}"))?;
+    // A file system that refuses this leaves the temp file private (0600)
+    #[cfg(unix)]
+    let _ = copy_permissions(original, tmp.as_file());
     tmp.persist(path)
         .map_err(|e| anyhow!("Failed to replace '{}': {e}", path.display()))?;
     Ok(())
+}
+
+/// Give `to` the group and permissions of `from`, without setuid, setgid and
+/// the sticky bit.
+#[cfg(unix)]
+fn copy_permissions(from: &File, to: &File) -> io::Result<()> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, fchown};
+    let original = from.metadata()?;
+    let mut mode = original.mode() & 0o777;
+    if fchown(to, None, Some(original.gid())).is_err() {
+        // The old group's members now count as others, and the new group's did
+        // before, so both get only what both had
+        let both = (mode >> 3) & mode & 0o007;
+        mode = mode & 0o700 | both << 3 | both;
+    }
+    to.set_permissions(std::fs::Permissions::from_mode(mode))
 }
 
 /// `text` without the byte order mark (BOM) it starts with, if any.
