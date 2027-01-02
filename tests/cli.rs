@@ -1562,6 +1562,175 @@ fn in_place_edits_each_file() {
     assert_eq!(fs::read_to_string(&b).unwrap(), "{\"v\": 12} // b");
 }
 
+#[cfg(unix)]
+#[test]
+fn in_place_writes_through_a_symlink() {
+    for (args, expected) in [
+        (&["--in-place", ".v = 2"][..], "{\"v\": 2} // keep"),
+        // fmt writes the same content back, without the BOM.
+        (&["fmt", "--in-place"], "{\"v\": 1} // keep"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("real")).unwrap();
+        let target = dir.path().join("real/x.jsonc");
+        fs::write(&target, "\u{feff}{\"v\": 1} // keep").unwrap();
+        // A chain of relative links, into another directory.
+        let inner = dir.path().join("inner.jsonc");
+        let link = dir.path().join("link.jsonc");
+        std::os::unix::fs::symlink("real/x.jsonc", &inner).unwrap();
+        std::os::unix::fs::symlink("inner.jsonc", &link).unwrap();
+        jqc().args(args).arg(&link).assert().success();
+        assert_eq!(
+            fs::read_link(&link).unwrap(),
+            std::path::Path::new("inner.jsonc")
+        );
+        assert_eq!(
+            fs::read_link(&inner).unwrap(),
+            std::path::Path::new("real/x.jsonc")
+        );
+        assert_eq!(fs::read_to_string(&target).unwrap(), expected, "{args:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn in_place_keeps_the_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+    for args in [&["--in-place", ".v = 2"][..], &["fmt", "--in-place"]] {
+        // 666 is wider than the usual umask lets a new file be.
+        for mode in [0o644, 0o666, 0o755, 0o444] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("x.jsonc");
+            fs::write(&path, "{\"v\": 1}").unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+            jqc().args(args).arg(&path).assert().success();
+            let after = fs::metadata(&path).unwrap().permissions().mode() & 0o7777;
+            assert_eq!(after, mode, "{args:?}: {after:o}, expected {mode:o}");
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn in_place_keeps_the_group() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, chown};
+    let output = std::process::Command::new("id").arg("-G").output().unwrap();
+    let groups = String::from_utf8(output.stdout).unwrap();
+    for gid in groups.split_whitespace().map(|g| g.parse::<u32>().unwrap()) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("x.jsonc");
+        fs::write(&path, "{\"v\": 1}").unwrap();
+        if chown(&path, None, Some(gid)).is_err() {
+            continue;
+        }
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+        jqc()
+            .args(["--in-place", ".v = 2"])
+            .arg(&path)
+            .assert()
+            .success();
+        let after = fs::metadata(&path).unwrap();
+        assert_eq!(after.gid(), gid);
+        assert_eq!(after.permissions().mode() & 0o7777, 0o640);
+    }
+}
+
+/// Run `.v = 2` on `file` in place, and `change` after jqc read its input.
+/// Returns jqc's exit status.
+#[cfg(unix)]
+fn in_place_during(
+    dir: &std::path::Path,
+    file: &std::path::Path,
+    change: impl FnOnce(),
+) -> Option<i32> {
+    let gate = dir.join("gate");
+    let made = std::process::Command::new("mkfifo").arg(&gate).status();
+    assert!(made.unwrap().success());
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_jqc"))
+        .args(["--in-place", "--rawfile", "gate"])
+        .arg(&gate)
+        .arg(".v = 2")
+        .arg(file)
+        .spawn()
+        .unwrap();
+    // Opening the FIFO waits until jq reads it: jqc has read its input.
+    let writer = fs::OpenOptions::new().write(true).open(&gate).unwrap();
+    change();
+    drop(writer);
+    child.wait().unwrap().code()
+}
+
+#[cfg(unix)]
+#[test]
+fn in_place_writes_the_file_it_read() {
+    use std::os::unix::fs::symlink;
+    let dir = tempfile::tempdir().unwrap();
+    let [read, other, link] = ["x.jsonc", "other.jsonc", "l.jsonc"].map(|f| dir.path().join(f));
+    fs::write(&read, "{\"v\": 1}").unwrap();
+    fs::write(&other, "{\"v\": 999}").unwrap();
+    symlink(&read, &link).unwrap();
+    let status = in_place_during(dir.path(), &link, || {
+        fs::remove_file(&link).unwrap();
+        symlink(&other, &link).unwrap();
+    });
+    assert_eq!(status, Some(0));
+    assert_eq!(fs::read_to_string(&read).unwrap(), "{\"v\": 2}");
+    assert_eq!(fs::read_to_string(&other).unwrap(), "{\"v\": 999}");
+}
+
+#[cfg(unix)]
+#[test]
+fn in_place_keeps_the_permissions_of_the_file_it_read() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let [path, other] = ["x.jsonc", "other.jsonc"].map(|f| dir.path().join(f));
+    for (file, mode) in [(&path, 0o600), (&other, 0o666)] {
+        fs::write(file, "{\"v\": 1}").unwrap();
+        fs::set_permissions(file, fs::Permissions::from_mode(mode)).unwrap();
+    }
+    in_place_during(dir.path(), &path, || fs::rename(&other, &path).unwrap());
+    let after = fs::metadata(&path).unwrap().permissions().mode() & 0o7777;
+    assert_eq!(after, 0o600, "{after:o}");
+}
+
+#[cfg(unix)]
+#[test]
+fn in_place_narrows_the_permissions_if_the_group_is_lost() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, chown};
+    // Needs a file whose group this user isn't in: on macOS a new file gets
+    // its directory's group, and /tmp belongs to wheel.
+    let dir = tempfile::tempdir().unwrap();
+    let output = std::process::Command::new("id").arg("-g").output().unwrap();
+    let own = String::from_utf8(output.stdout).unwrap();
+    chown(dir.path(), None, Some(own.trim().parse().unwrap())).unwrap();
+    let probe = dir.path().join("probe");
+    fs::write(&probe, "").unwrap();
+    for (mode, expected) in [(0o640, 0o600), (0o604, 0o600), (0o664, 0o644)] {
+        let path = dir.path().join("x.jsonc");
+        let made = [std::env::temp_dir(), "/tmp".into()].iter().any(|place| {
+            let Ok(elsewhere) = tempfile::tempdir_in(place) else {
+                return false;
+            };
+            let file = elsewhere.path().join("x.jsonc");
+            fs::write(&file, "{\"v\": 1}").unwrap();
+            let gid = fs::metadata(&file).unwrap().gid();
+            chown(&probe, None, Some(gid)).is_err() && fs::rename(&file, &path).is_ok()
+        });
+        if !made {
+            eprintln!("skipped: can't make a file with a foreign group here");
+            return;
+        }
+        fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+        jqc()
+            .args(["--in-place", ".v = 2"])
+            .arg(&path)
+            .assert()
+            .success();
+        let after = fs::metadata(&path).unwrap().permissions().mode() & 0o7777;
+        assert_eq!(after, expected, "{mode:o} became {after:o}");
+    }
+}
+
 #[test]
 fn edit_mode_without_edit_option_is_filter_mode() {
     // Without --edit, an assignment is an ordinary jq filter: comments are gone.
